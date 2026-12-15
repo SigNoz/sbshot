@@ -336,24 +336,35 @@ The static site, for any static host:
 sbshot export baseline--after --out <dir>     # add --runs for every shot of both runs
 ```
 
-Each pair has three images. `diff.json` gives `base` and `after`, the paths
-of the two runs. A pair `dark/<id>.png` (the name tags and `results[].file`
-use) is `<base>/dark/<id>.png` before, `<after>/dark/<id>.png` after, and
-`<diff dir>/<results[].output>` for the diff image. A missing pair has only
-one side. Collect the images of the tagged pairs with flat names:
+Upload the smallest file that still shows the change, every time, to GitHub
+and to Claude alike. Never send the run's PNG as it is, and never lossy
+images: JPEG or lossy WebP adds artifacts that read as changes.
+`scripts/share-images.sh` in this skill's folder does it for one tag of a
+diff:
 
 ```bash
-diff=.sbshot/diffs/baseline--after; out=.sbshot/share/baseline--after
-mkdir -p "$out"
-base=$(jq -r .base "$diff/diff.json"); after=$(jq -r .after "$diff/diff.json")
-jq -r '.["fixed-border"].files[]' "$diff/tags.json" | while read -r f; do
-  n=${f%.png}; n=${n//\//--}
-  [ -f "$base/$f" ] && cp "$base/$f" "$out/$n--before.png"
-  [ -f "$after/$f" ] && cp "$after/$f" "$out/$n--after.png"
-  o=$(jq -r --arg f "$f" '.results[] | select(.file == $f) | .output // empty' "$diff/diff.json")
-  [ -n "$o" ] && [ -f "$diff/$o" ] && cp "$diff/$o" "$out/$n--diff.png"
-done
+<skill dir>/scripts/share-images.sh .sbshot/diffs/baseline--after fixed-border .sbshot/share/baseline--after
 ```
+
+- Per pair it writes `<theme>--<id>--before`, `--after` and `--diff`,
+  cropped to the changed box with 48 px of margin, at least 480x320. A crop
+  that keeps more than half the shot keeps the whole shot instead. Pass
+  `--full` only when the change needs the whole page to make sense (a layout
+  shift, a moved section).
+- Each image goes out as lossless WebP with `-define webp:method=6`, or as
+  PNG at compression level 9 when that is smaller. Metadata is stripped.
+  A 207 KB shot becomes 68 KB whole, and about 3 KB cropped.
+- A pair with no changed pixel sends the after alone. A missing pair has
+  one side.
+- Images run in parallel, one per core. Lossless WebP at method 6 takes
+  about 2.5 s for a full shot, so 100 full shots take about 20 s on 32
+  cores. A crop takes a few milliseconds.
+- It prints each file and the total. Tell the human the total before
+  publishing. Run it once per tag into the same folder.
+
+It reads `base` and `after` (the two runs) and `results[]` (`file`, `box`,
+`output`, the caption heights) from `diff.json`, and the pairs from
+`tags.json`. It needs `jq` and ImageMagick.
 
 #### GitHub pull request artifact
 
@@ -364,20 +375,19 @@ extension once: `gh extension install github/gh-pr-artifact`.
 
 Write `report.md` next to the images: one section per cause tag with its
 note and pair count, then per pair a line with the story id and changed
-pixels, and the images as relative links (`![before](dark--<id>--before.png)`).
+pixels, and the images as relative links (`![before](dark--<id>--before.webp)`).
 Pass every image with `--attach`; gh uploads it and rewrites the matching
 link:
 
 ```bash
 cd .sbshot/share/baseline--after
 gh pr-artifact publish <pr-url> --name sbshot-baseline--after --body-file report.md \
-  $(for f in *.png; do printf -- '--attach %s ' "$f"; done)
+  $(for f in *.webp *.png; do [ -f "$f" ] && printf -- '--attach %s ' "$f"; done)
 ```
 
 - Limits: 50 files per command, 10 MB per image (PNG, JPG, GIF, WebP, SVG).
   That is about 16 pairs with three images each. Pick the tags that matter,
-  or drop the before and after and attach the diff image alone. A full-page
-  shot over 10 MB goes as WebP (`magick a.png -define webp:lossless=true a.webp`).
+  or attach the diff image alone for the pairs that need no before.
 - Publishing again with the same `--name` replaces the artifact, so rerun it
   after a fix. `--commit <full sha>` ties it to a commit (default: the head).
 - Put the export link in the report when the whole diff is hosted too.
@@ -387,12 +397,17 @@ gh pr-artifact publish <pr-url> --name sbshot-baseline--after --body-file report
 A Claude artifact (the Artifact tool in Claude's apps) and an HTML pull
 request artifact (`gh pr-artifact publish <pr-url> report.html`) are one
 HTML file. `--attach` does not work with HTML, so put every image in the page
-as a `data:` URI. Build it with a short Node script over the images above:
-one section per tag with its note, and per pair the before, after and diff
-side by side, or a click to toggle before and after. Convert to lossless
-WebP first (a third of the PNG size), and keep to the tagged pairs: every
-image adds its base64 size to the file. Check the file size before
-publishing, and open it in a browser to see that every image loads.
+as a `data:` URI, from the files the script wrote. Build it with a short
+Node script: one section per tag with its note, and per pair the before,
+after and diff side by side, or a click to toggle before and after.
+
+- Base64 makes each image a third larger, so the crops matter more here.
+- Put each image in the page once. A view that shows it twice reuses the
+  same element or URL, never a second copy of the base64.
+- No fonts, libraries or frameworks inlined: system fonts and a few lines
+  of plain JS. No indentation or comments in the written file.
+- Check the file size before publishing, and open it in a browser to see
+  that every image loads.
 
 `sbshot export` is many files and cannot go as one artifact. Link to it
 from the page instead.
