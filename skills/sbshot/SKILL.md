@@ -336,9 +336,9 @@ The static site, for any static host:
 sbshot export baseline--after --out <dir>     # add --runs for every shot of both runs
 ```
 
-Upload the smallest file that still shows the change, every time, to GitHub
-and to Claude alike. Never send the run's PNG as it is, and never lossy
-images: JPEG or lossy WebP adds artifacts that read as changes.
+Upload the smallest file that still shows the whole shot, every time, to
+GitHub and to Claude alike. Never send the run's PNG as it is, and never
+lossy images: JPEG or lossy WebP adds artifacts that read as changes.
 `scripts/share-images.sh` in this skill's folder does it for one tag of a
 diff:
 
@@ -347,20 +347,27 @@ diff:
 ```
 
 - Per pair it writes `<theme>--<id>--before`, `--after` and `--diff`,
-  cropped to the changed box with 48 px of margin, at least 480x320. A crop
-  that keeps more than half the shot keeps the whole shot instead. Pass
-  `--full` only when the change needs the whole page to make sense (a layout
-  shift, a moved section).
-- Each image goes out as lossless WebP with `-define webp:method=6`, or as
-  PNG at compression level 9 when that is smaller. Metadata is stripped.
-  A 207 KB shot becomes 68 KB whole, and about 3 KB cropped.
+  whole, as lossless WebP (`-define webp:method=6`) or as PNG at compression
+  level 9 when that is smaller, with metadata stripped. A 207 KB shot
+  becomes 68 KB, pixel for pixel the same.
 - A pair with no changed pixel sends the after alone. A missing pair has
   one side.
 - Images run in parallel, one per core. Lossless WebP at method 6 takes
-  about 2.5 s for a full shot, so 100 full shots take about 20 s on 32
-  cores. A crop takes a few milliseconds.
+  about 2.5 s for a full shot, so 100 shots take about 20 s on 32 cores.
 - It prints each file and the total. Tell the human the total before
   publishing. Run it once per tag into the same folder.
+
+Cropping keeps the pixels but drops the page around the change, so it is
+the last resort, for a pair that cannot be published whole. The script
+crops only a pair with an image still over `--max-bytes` (default
+10000000, GitHub's limit per attached image): all three images alike, to
+the changed box from `diff.json` plus 48 px, at least 480x320. It names
+each pair it cropped, and exits 1 when an image is over the limit even
+cropped. Say which pairs went cropped in the report.
+
+When the publish is refused for the total (an HTML file too large), cut
+pairs first: fewer tags, or the diff image alone for pairs where the
+before adds nothing. Only then lower `--max-bytes` to the size that fits.
 
 It reads `base` and `after` (the two runs) and `results[]` (`file`, `box`,
 `output`, the caption heights) from `diff.json`, and the pairs from
@@ -401,7 +408,7 @@ as a `data:` URI, from the files the script wrote. Build it with a short
 Node script: one section per tag with its note, and per pair the before,
 after and diff side by side, or a click to toggle before and after.
 
-- Base64 makes each image a third larger, so the crops matter more here.
+- Base64 makes each image a third larger.
 - Put each image in the page once. A view that shows it twice reuses the
   same element or URL, never a second copy of the base64.
 - No fonts, libraries or frameworks inlined: system fonts and a few lines
