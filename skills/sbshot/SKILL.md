@@ -340,7 +340,7 @@ Upload the smallest file that still shows the whole shot, every time, to
 GitHub and to Claude alike. Never send the run's PNG as it is, and never
 lossy images: JPEG or lossy WebP adds artifacts that read as changes.
 `scripts/share-images.sh` in this skill's folder does it for one tag of a
-diff:
+diff. It needs `jq` and ImageMagick 6 or 7, and runs on Linux and macOS:
 
 ```bash
 <skill dir>/scripts/share-images.sh .sbshot/diffs/baseline--after fixed-border .sbshot/share/baseline--after

@@ -158,7 +158,17 @@ pnpm run publint     # the package as npm would publish it
 ```
 
 CI (`.github/workflows/jsci.yaml`) runs the tests on Node 22 and 24, the
-format check, the linter and publint on every pull request to `main`.
+format check, the linter and publint on every pull request to `main`. It also
+runs `test/share-images.test.mjs` on macOS.
+
+The skill's shell scripts (`skills/*/scripts/*.sh`) must run on Linux and on
+macOS. macOS ships BSD tools and bash 3.2, so use only POSIX tools and the
+flags GNU and BSD share: `wc -c` for a size (not `stat -c`), a glob loop (not
+`find -printf`), `getconf _NPROCESSORS_ONLN` (not `nproc`), and no
+`mapfile`, associative arrays or `sed -i`. Call ImageMagick through a helper
+that falls back to `convert`, because ImageMagick 6 on Ubuntu has no `magick`.
+`test/share-images.test.mjs` fails on the GNU-only flags it knows, and a new
+script gets a test there that runs it.
 
 Releases go through Release Please and npm trusted publishing, see
 [RELEASE.md](./RELEASE.md). PR titles must follow Conventional Commits.

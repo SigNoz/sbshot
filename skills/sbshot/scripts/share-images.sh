@@ -13,17 +13,33 @@
 # per attached image) is cropped, all three images alike, to the changed box
 # with a margin. Prints one line per file, what was cropped or is still too
 # large, and the total. Exits 1 when an image is still over the limit.
+#
+# Runs on Linux and on macOS, under the bash 3.2 macOS ships: use POSIX tools
+# and flags both GNU and BSD take (wc -c, not stat -c; no find -printf, nproc
+# or mktemp -p). test/share-images.test.mjs checks it, and CI runs it on both.
 set -euo pipefail
+
+# size <file>: bytes. BSD wc pads the count with spaces.
+size() {
+	local n
+	n=$(wc -c <"$1")
+	echo $((n))
+}
+
+# ImageMagick 7 has `magick`; 6, as on Ubuntu, has `convert`.
+im() {
+	if command -v magick >/dev/null; then magick "$@"; else convert "$@"; fi
+}
 
 # shrink <src> <stem> [geometry]: the smaller of lossless WebP and PNG.
 shrink() {
 	local src=$1 stem=$2 crop=${3:-} tmp=$2.tmp.png
 	[ -f "$src" ] || return 0
-	if [ -n "$crop" ]; then magick "$src" -crop "$crop" +repage "$tmp"; else cp "$src" "$tmp"; fi
-	magick "$tmp" -strip -define png:compression-level=9 -define png:exclude-chunks=all "$stem.png"
+	if [ -n "$crop" ]; then im "$src" -crop "$crop" +repage "$tmp"; else cp "$src" "$tmp"; fi
+	im "$tmp" -strip -define png:compression-level=9 -define png:exclude-chunks=all "$stem.png"
 	# WebP stops at 16383 px a side; a shot past that stays PNG.
-	if magick "$tmp" -strip -define webp:lossless=true -define webp:method=6 -quality 100 "$stem.webp" 2>/dev/null &&
-		[ "$(stat -c%s "$stem.webp")" -lt "$(stat -c%s "$stem.png")" ]; then
+	if im "$tmp" -strip -define webp:lossless=true -define webp:method=6 -quality 100 "$stem.webp" 2>/dev/null &&
+		[ "$(size "$stem.webp")" -lt "$(size "$stem.png")" ]; then
 		rm "$stem.png"
 	else
 		rm -f "$stem.webp"
@@ -55,9 +71,9 @@ done
 [[ $max =~ ^[0-9]+$ ]] || { echo "share-images: --max-bytes must be a number of bytes" >&2; exit 2; }
 margin=48 minw=480 minh=320
 
-for tool in jq magick; do
-	command -v "$tool" >/dev/null || { echo "share-images: $tool not found" >&2; exit 1; }
-done
+command -v jq >/dev/null || { echo "share-images: jq not found" >&2; exit 1; }
+command -v magick >/dev/null || command -v convert >/dev/null ||
+	{ echo "share-images: ImageMagick not found" >&2; exit 1; }
 [ -f "$diff/diff.json" ] || { echo "share-images: $diff/diff.json not found" >&2; exit 1; }
 [ -f "$diff/tags.json" ] || { echo "share-images: $diff has no tags" >&2; exit 1; }
 jq -e --arg t "$tag" 'has($t)' "$diff/tags.json" >/dev/null || {
@@ -67,9 +83,11 @@ jq -e --arg t "$tag" 'has($t)' "$diff/tags.json" >/dev/null || {
 mkdir -p "$out"
 base=$(jq -r .base "$diff/diff.json")
 after=$(jq -r .after "$diff/diff.json")
-work=$(mktemp -d -p "$out" .work.XXXXXX)
+work=$(mktemp -d "$out/.work.XXXXXX")
 trap 'rm -r "$work"' EXIT
 jobs=$work/jobs
+: >"$jobs"
+cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 
 # One row per tagged pair: file, diff image, box, shot size, caption heights.
 jq -r --slurpfile tags "$diff/tags.json" --arg t "$tag" '
@@ -117,13 +135,13 @@ jq -r --slurpfile tags "$diff/tags.json" --arg t "$tag" '
 		fi
 	done
 
-xargs -0 -n 3 -P "$(nproc)" "$0" --shrink <"$jobs"
+xargs -0 -n 3 -P "$cpus" "$0" --shrink <"$jobs"
 
 # over <name>: true when one of the pair's images is over the limit.
 over() {
 	local file
 	for file in "$out/$1"--{before,after,diff}.{webp,png}; do
-		if [ -f "$file" ] && [ "$(stat -c%s "$file")" -gt "$max" ]; then return 0; fi
+		if [ -f "$file" ] && [ "$(size "$file")" -gt "$max" ]; then return 0; fi
 	done
 	return 1
 }
@@ -141,7 +159,7 @@ if [ -f "$work/pairs" ]; then
 	done <"$work/pairs"
 fi
 if [ -s "$work/crops" ]; then
-	xargs -0 -n 3 -P "$(nproc)" "$0" --shrink <"$work/crops"
+	xargs -0 -n 3 -P "$cpus" "$0" --shrink <"$work/crops"
 fi
 too_large=0
 if [ -f "$work/pairs" ]; then
@@ -153,7 +171,9 @@ if [ -f "$work/pairs" ]; then
 	done <"$work/pairs"
 fi
 
-find "$out" -maxdepth 1 -type f \( -name '*.webp' -o -name '*.png' \) -printf '%s\t%f\n' | sort -k2
-find "$out" -maxdepth 1 -type f \( -name '*.webp' -o -name '*.png' \) -printf '%s\n' |
-	awk '{ n++; s += $1 } END { printf "%d files, %.1f KB\n", n, s / 1024 }'
+for file in "$out"/*.webp "$out"/*.png; do
+	if [ -f "$file" ]; then printf '%s\t%s\n' "$(size "$file")" "${file##*/}"; fi
+done | sort -k2 >"$work/sizes"
+cat "$work/sizes"
+awk '{ n++; s += $1 } END { printf "%d files, %.1f KB\n", n, s / 1024 }' "$work/sizes"
 exit "$too_large"
