@@ -38,6 +38,7 @@ const NOT_PORTABLE = [
 	[/\bdeclare\s+-\w*A/, 'associative arrays are bash 4; macOS has bash 3.2'],
 	[/\$\{\w+(,,|\^\^)\}/, 'case conversion is bash 4; macOS has bash 3.2'],
 	[/&>>|\|&/, 'bash 4 redirection; macOS has bash 3.2'],
+	[/\\0.*\s''(\s|$)/, 'BSD xargs -0 drops an empty argument; pass a placeholder such as -'],
 ];
 
 test('skill shell scripts use only what Linux and macOS both have', () => {

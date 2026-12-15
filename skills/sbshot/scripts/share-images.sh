@@ -31,11 +31,12 @@ im() {
 	if command -v magick >/dev/null; then magick "$@"; else convert "$@"; fi
 }
 
-# shrink <src> <stem> [geometry]: the smaller of lossless WebP and PNG.
+# shrink <src> <stem> <geometry or ->: the smaller of lossless WebP and PNG.
+# The geometry is `-` for the whole shot: BSD xargs drops an empty argument.
 shrink() {
-	local src=$1 stem=$2 crop=${3:-} tmp=$2.tmp.png
+	local src=$1 stem=$2 crop=$3 tmp=$2.tmp.png
 	[ -f "$src" ] || return 0
-	if [ -n "$crop" ]; then im "$src" -crop "$crop" +repage "$tmp"; else cp "$src" "$tmp"; fi
+	if [ "$crop" != - ]; then im "$src" -crop "$crop" +repage "$tmp"; else cp "$src" "$tmp"; fi
 	im "$tmp" -strip -define png:compression-level=9 -define png:exclude-chunks=all "$stem.png"
 	# WebP stops at 16383 px a side; a shot past that stays PNG.
 	if im "$tmp" -strip -define webp:lossless=true -define webp:method=6 -quality 100 "$stem.webp" 2>/dev/null &&
@@ -104,13 +105,13 @@ jq -r --slurpfile tags "$diff/tags.json" --arg t "$tag" '
 		echo "$n" >>"$work/pairs"
 		# No changed pixel (the captions may still differ): the after alone.
 		if [ "$changed" = 0 ] && [ -f "$after/$f" ]; then
-			printf '%s\0%s\0%s\0' "$after/$f" "$out/$n--after" '' >>"$jobs"
+			printf '%s\0%s\0%s\0' "$after/$f" "$out/$n--after" - >>"$jobs"
 			continue
 		fi
-		printf '%s\0%s\0%s\0' "$base/$f" "$out/$n--before" '' >>"$jobs"
-		printf '%s\0%s\0%s\0' "$after/$f" "$out/$n--after" '' >>"$jobs"
+		printf '%s\0%s\0%s\0' "$base/$f" "$out/$n--before" - >>"$jobs"
+		printf '%s\0%s\0%s\0' "$after/$f" "$out/$n--after" - >>"$jobs"
 		if [ "$output" != - ]; then
-			printf '%s\0%s\0%s\0' "$diff/$output" "$out/$n--diff" '' >>"$jobs"
+			printf '%s\0%s\0%s\0' "$diff/$output" "$out/$n--diff" - >>"$jobs"
 		fi
 		# The crop this pair gets if one of its images is too large.
 		cw=$((w + 2 * margin)) ch=$((h + 2 * margin))
