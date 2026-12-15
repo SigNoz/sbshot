@@ -383,20 +383,42 @@ extension once: `gh extension install github/gh-pr-artifact`.
 Write `report.md` next to the images: one section per cause tag with its
 note and pair count, then per pair a line with the story id and changed
 pixels, and the images as relative links (`![before](dark--<id>--before.webp)`).
-Pass every image with `--attach`; gh uploads it and rewrites the matching
-link:
+Pass every linked image with `--attach`; gh uploads it and rewrites the
+matching link.
+
+One command takes at most 50 attachments, and gh refuses more before
+uploading anything (`` `--attach` accepts at most 50 values per command ``).
+One artifact holds more: `edit --attach` appends to it. Appended images land
+after the body, with no heading, named only by their alt text. So the body
+links only the first 50 images, most important tags first, and the rest go
+in batches of 50 with the file name as alt text:
 
 ```bash
 cd .sbshot/share/baseline--after
-gh pr-artifact publish <pr-url> --name sbshot-baseline--after --body-file report.md \
-  $(for f in *.webp *.png; do [ -f "$f" ] && printf -- '--attach %s ' "$f"; done)
+name=sbshot-baseline--after
+shopt -s nullglob
+files=(*.webp *.png)   # reorder so the 50 the body links come first
+args=(); for f in "${files[@]:0:50}"; do args+=(--attach "$f"); done
+gh pr-artifact publish <pr-url> --name "$name" --body-file report.md "${args[@]}"
+for ((i = 50; i < ${#files[@]}; i += 50)); do
+  args=(); for f in "${files[@]:i:50}"; do args+=(--attach "$f#$f"); done
+  gh pr-artifact edit <pr-url> "$name" "${args[@]}"
+done
 ```
 
 - Limits: 50 files per command, 10 MB per image (PNG, JPG, GIF, WebP, SVG).
-  That is about 16 pairs with three images each. Pick the tags that matter,
-  or attach the diff image alone for the pairs that need no before.
-- Publishing again with the same `--name` replaces the artifact, so rerun it
-  after a fix. `--commit <full sha>` ties it to a commit (default: the head).
+  GitHub documents no total per artifact or per pull request. One artifact
+  with 120 images (a publish and two `edit --attach`) was accepted.
+- Past 50 images, ask whether the extra pairs need to be there at all:
+  fewer tags, the diff image alone for pairs that need no before, or one
+  artifact per tag (each its own `--name`) keep every image next to its
+  heading.
+- Publishing again with the same `--name` replaces the artifact's content,
+  so rerun it after a fix. Each `edit` is a new version, and
+  `edit --restore-version` goes back. `--commit <full sha>` ties it to a
+  commit (default: the head).
+- `gh pr-artifact list <pr>` and `gh pr-artifact view <pr> <n> --json body`
+  read it back: every image link should be a `user-attachments` URL.
 - Put the export link in the report when the whole diff is hosted too.
 
 #### Self-contained HTML (Claude artifact, or HTML on the pull request)
@@ -414,7 +436,8 @@ after and diff side by side, or a click to toggle before and after.
 - No fonts, libraries or frameworks inlined: system fonts and a few lines
   of plain JS. No indentation or comments in the written file.
 - Check the file size before publishing, and open it in a browser to see
-  that every image loads.
+  that every image loads. GitHub documents no size limit for an HTML
+  artifact; an 8.6 MB page with 76 inline images was accepted.
 
 `sbshot export` is many files and cannot go as one artifact. Link to it
 from the page instead.
