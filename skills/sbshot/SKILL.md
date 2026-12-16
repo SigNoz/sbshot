@@ -1,6 +1,6 @@
 ---
 name: sbshot
-description: Screenshot Storybook stories with the sbshot CLI, pixel-diff two runs, and hand the human a live viewer with progress, ETA, and a before/after compare. Use when asked to capture story screenshots, take a visual baseline, compare before and after a CSS or component change, compare two branches or two configurations, measure the noise floor, survey where a component appears, check on a capture that is already running, or point the human at specific pairs of a diff (always with `sbshot tag`, never a pasted list).
+description: Screenshot Storybook stories with the sbshot CLI, pixel-diff two runs, and hand the human a live viewer with progress, ETA, and a before/after compare. Use when asked to capture story screenshots, take a visual baseline, compare before and after a CSS or component change, compare two branches or two configurations, measure the noise floor, survey where a component appears, check on a capture that is already running, share a diff on a pull request (GitHub pull request artifact) or as a Claude artifact, or point the human at specific pairs of a diff (always with `sbshot tag`, never a pasted list).
 ---
 
 # sbshot
@@ -316,12 +316,131 @@ sbshot review baseline--after dark/<id>.png regression "button lost its border"
 
 Verdicts live in `review.json` and survive a `diff --force` rerun.
 
-To share a diff with someone who has no viewer (a pull request, a reviewer
-elsewhere), write it as a static site and host the folder anywhere:
+### Sharing a diff
+
+A reviewer with no viewer gets one of three things. Pick by where they read:
+
+| Reader | Send | Holds |
+| --- | --- | --- |
+| anyone with a link | static site from `sbshot export` | the whole diff, every mode |
+| the pull request | GitHub pull request artifact (Markdown) | tagged pairs as images |
+| a Claude chat, or the pull request with modes | one self-contained HTML file | tagged pairs, inline |
+
+Every route publishes screenshots outside this machine. Show the human what
+goes out (which tags, how many pairs) and publish only after they agree.
+Stories render the fixtures they were given, so look for real data first.
+
+The static site, for any static host:
 
 ```bash
 sbshot export baseline--after --out <dir>     # add --runs for every shot of both runs
 ```
+
+Upload the smallest file that still shows the whole shot, every time, to
+GitHub and to Claude alike. Never send the run's PNG as it is, and never
+lossy images: JPEG or lossy WebP adds artifacts that read as changes.
+`scripts/share-images.sh` in this skill's folder does it for one tag of a
+diff. It needs `jq` and ImageMagick 6 or 7, and runs on Linux and macOS:
+
+```bash
+<skill dir>/scripts/share-images.sh .sbshot/diffs/baseline--after fixed-border .sbshot/share/baseline--after
+```
+
+- Per pair it writes `<theme>--<id>--before`, `--after` and `--diff`,
+  whole, as lossless WebP (`-define webp:method=6`) or as PNG at compression
+  level 9 when that is smaller, with metadata stripped. A 207 KB shot
+  becomes 68 KB, pixel for pixel the same.
+- A pair with no changed pixel sends the after alone. A missing pair has
+  one side.
+- Images run in parallel, one per core. Lossless WebP at method 6 takes
+  about 2.5 s for a full shot, so 100 shots take about 20 s on 32 cores.
+- It prints each file and the total. Tell the human the total before
+  publishing. Run it once per tag into the same folder.
+
+Cropping keeps the pixels but drops the page around the change, so it is
+the last resort, for a pair that cannot be published whole. The script
+crops only a pair with an image still over `--max-bytes` (default
+10000000, GitHub's limit per attached image): all three images alike, to
+the changed box from `diff.json` plus 48 px, at least 480x320. It names
+each pair it cropped, and exits 1 when an image is over the limit even
+cropped. Say which pairs went cropped in the report.
+
+When the publish is refused for the total (an HTML file too large), cut
+pairs first: fewer tags, or the diff image alone for pairs where the
+before adds nothing. Only then lower `--max-bytes` to the size that fits.
+
+It reads `base` and `after` (the two runs) and `results[]` (`file`, `box`,
+`output`, the caption heights) from `diff.json`, and the pairs from
+`tags.json`. It needs `jq` and ImageMagick.
+
+#### GitHub pull request artifact
+
+Pull request artifacts (public preview, github.com only) show Markdown or
+HTML in the pull request's Artifacts tab. The author enables them under
+profile picture, Feature preview, Pull Request Artifacts. Install the gh
+extension once: `gh extension install github/gh-pr-artifact`.
+
+Write `report.md` next to the images: one section per cause tag with its
+note and pair count, then per pair a line with the story id and changed
+pixels, and the images as relative links (`![before](dark--<id>--before.webp)`).
+Pass every linked image with `--attach`; gh uploads it and rewrites the
+matching link.
+
+One command takes at most 50 attachments, and gh refuses more before
+uploading anything (`` `--attach` accepts at most 50 values per command ``).
+One artifact holds more: `edit --attach` appends to it. Appended images land
+after the body, with no heading, named only by their alt text. So the body
+links only the first 50 images, most important tags first, and the rest go
+in batches of 50 with the file name as alt text:
+
+```bash
+cd .sbshot/share/baseline--after
+name=sbshot-baseline--after
+shopt -s nullglob
+files=(*.webp *.png)   # reorder so the 50 the body links come first
+args=(); for f in "${files[@]:0:50}"; do args+=(--attach "$f"); done
+gh pr-artifact publish <pr-url> --name "$name" --body-file report.md "${args[@]}"
+for ((i = 50; i < ${#files[@]}; i += 50)); do
+  args=(); for f in "${files[@]:i:50}"; do args+=(--attach "$f#$f"); done
+  gh pr-artifact edit <pr-url> "$name" "${args[@]}"
+done
+```
+
+- Limits: 50 files per command, 10 MB per image (PNG, JPG, GIF, WebP, SVG).
+  GitHub documents no total per artifact or per pull request. One artifact
+  with 120 images (a publish and two `edit --attach`) was accepted.
+- Past 50 images, ask whether the extra pairs need to be there at all:
+  fewer tags, the diff image alone for pairs that need no before, or one
+  artifact per tag (each its own `--name`) keep every image next to its
+  heading.
+- Publishing again with the same `--name` replaces the artifact's content,
+  so rerun it after a fix. Each `edit` is a new version, and
+  `edit --restore-version` goes back. `--commit <full sha>` ties it to a
+  commit (default: the head).
+- `gh pr-artifact list <pr>` and `gh pr-artifact view <pr> <n> --json body`
+  read it back: every image link should be a `user-attachments` URL.
+- Put the export link in the report when the whole diff is hosted too.
+
+#### Self-contained HTML (Claude artifact, or HTML on the pull request)
+
+A Claude artifact (the Artifact tool in Claude's apps) and an HTML pull
+request artifact (`gh pr-artifact publish <pr-url> report.html`) are one
+HTML file. `--attach` does not work with HTML, so put every image in the page
+as a `data:` URI, from the files the script wrote. Build it with a short
+Node script: one section per tag with its note, and per pair the before,
+after and diff side by side, or a click to toggle before and after.
+
+- Base64 makes each image a third larger.
+- Put each image in the page once. A view that shows it twice reuses the
+  same element or URL, never a second copy of the base64.
+- No fonts, libraries or frameworks inlined: system fonts and a few lines
+  of plain JS. No indentation or comments in the written file.
+- Check the file size before publishing, and open it in a browser to see
+  that every image loads. GitHub documents no size limit for an HTML
+  artifact; an 8.6 MB page with 76 inline images was accepted.
+
+`sbshot export` is many files and cannot go as one artifact. Link to it
+from the page instead.
 
 ## 5. Surveying a component
 

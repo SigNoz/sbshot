@@ -39,6 +39,27 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: test
         run: pnpm run test
+        env:
+          SBSHOT_REQUIRE_SHELL_TOOLS: '1'
+  # The skill's shell scripts run on macOS too, where the tools are BSD and bash is 3.2.
+  shell-macos:
+    runs-on: macos-latest
+    steps:
+      - name: self-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: node-install
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: install-tools
+        run: brew install imagemagick jq
+      # Needs no install: it imports only node builtins and src/caption.mjs.
+      - name: test
+        run: node --test test/share-images.test.mjs
+        env:
+          SBSHOT_REQUIRE_SHELL_TOOLS: '1'
   fmt:
     # Primus needs org secrets, which pull_request withholds from forks and dependabot.
     if: github.event_name == 'push' || (! github.event.pull_request.head.repo.fork && github.event.pull_request.user.login != 'dependabot[bot]')
